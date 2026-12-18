@@ -198,3 +198,6 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full contribution guide.
 
 <!-- handsoff-issue-433 -->
 - #433: Preserve refund preferences when compressing Split payment records
+
+<!-- handsoff-issue-434 -->
+- #434: Reconcile payer records when applying a partial Split refund
