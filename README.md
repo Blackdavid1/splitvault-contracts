@@ -201,3 +201,6 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full contribution guide.
 
 <!-- handsoff-issue-434 -->
 - #434: Reconcile payer records when applying a partial Split refund
+
+<!-- handsoff-issue-435 -->
+- #435: Use one default minimum recipient count for Split creation and readback
