@@ -204,3 +204,6 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full contribution guide.
 
 <!-- handsoff-issue-435 -->
 - #435: Use one default minimum recipient count for Split creation and readback
+
+<!-- handsoff-issue-436 -->
+- #436: Expose current recipient whitelist membership on Split invoices
