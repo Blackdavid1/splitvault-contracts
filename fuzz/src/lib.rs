@@ -141,11 +141,16 @@ pub fn offset_timestamp(now: u64, offset_secs: i64) -> u64 {
 }
 
 #[cfg(test)]
-mod create_invoice_vector_tests {
+mod create_invoice_bps_tests {
     use super::*;
 
     #[test]
-    fn create_invoice_rejects_mismatched_vector_lengths_and_accepts_well_formed() {
+    fn create_invoice_exercises_bps_boundary_9999_10000_and_10001() {
+        let env = Env::default();
+        let (contract_id, token_id) = setup(&env);
+        let c = client(&env, &contract_id);
+
+        let creator = Address::generate(&env);
         let env = Env::default();
         let (contract_id, token_id) = setup(&env);
         let c = client(&env, &contract_id);
@@ -168,6 +173,47 @@ mod create_invoice_vector_tests {
         amts.push_back(500_i128);
         let ok = c.try_create_invoice(&creator, &recs, &amts, &token_id, &deadline, &opts);
         assert!(matches!(ok, Ok(Ok(_))));
+
+        // BPS boundary coverage: 9_999 and 10_000 accepted, 10_001 rejected.
+        let mut bps_recs = Vec::new(&env);
+        bps_recs.push_back(Address::generate(&env));
+        let mut bps_amts = Vec::new(&env);
+        bps_amts.push_back(1_000_i128);
+
+        for valid_bps in [9_999_u32, 10_000_u32] {
+            let mut bps_opts = default_options(&env);
+            bps_opts.min_funding_bps = Some(valid_bps);
+            bps_opts.penalty_bps = Some(valid_bps);
+            bps_opts.insurance_premium_bps = Some(valid_bps);
+            bps_opts.tax_bps = Some(valid_bps);
+            bps_opts.tax_authority = Some(Address::generate(&env));
+            let res = c.try_create_invoice(
+                &creator,
+                &bps_recs,
+                &bps_amts,
+                &token_id,
+                &deadline,
+                &bps_opts,
+            );
+            assert!(
+                matches!(res, Ok(Ok(_))),
+                "bps {} should be accepted at creation",
+                valid_bps
+            );
+        }
+
+        // Out-of-range 10_001 must reach rejection without harness clamping.
+        let mut invalid_opts = default_options(&env);
+        invalid_opts.penalty_bps = Some(10_001_u32);
+        let rejected = c.try_create_invoice(
+            &creator,
+            &bps_recs,
+            &bps_amts,
+            &token_id,
+            &deadline,
+            &invalid_opts,
+        );
+        assert!(rejected.is_err(), "bps 10_001 must be rejected at creation");
     }
 
     #[test]

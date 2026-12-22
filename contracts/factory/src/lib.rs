@@ -988,6 +988,41 @@ mod test {
     }
 
     // -----------------------------------------------------------------------
+    // Issue #289: Approval isolation across deployed factory instances
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_factory_approval_isolation_between_instances() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let shared_admin = Address::generate(&env);
+        let factory_a_id = env.register(SplitFactory, ());
+        let factory_b_id = env.register(SplitFactory, ());
+        let factory_a = SplitFactoryClient::new(&env, &factory_a_id);
+        let factory_b = SplitFactoryClient::new(&env, &factory_b_id);
+
+        factory_a.initialize(&shared_admin);
+        factory_b.initialize(&shared_admin);
+
+        let hash = BytesN::from_array(&env, &[0x42; 32]);
+        assert!(!factory_a.is_wasm_hash_approved(&hash));
+        assert!(!factory_b.is_wasm_hash_approved(&hash));
+
+        // Approving in factory A must not affect factory B.
+        factory_a.approve_wasm_hash(&shared_admin, &hash);
+        assert!(factory_a.is_wasm_hash_approved(&hash));
+        assert!(!factory_b.is_wasm_hash_approved(&hash));
+
+        // Approving in factory B, then revoking in factory A leaves factory B approved.
+        factory_b.approve_wasm_hash(&shared_admin, &hash);
+        assert!(factory_b.is_wasm_hash_approved(&hash));
+
+        factory_a.revoke_wasm_hash(&shared_admin, &hash);
+        assert!(!factory_a.is_wasm_hash_approved(&hash));
+        assert!(factory_b.is_wasm_hash_approved(&hash));
+    }
+
     // Issue #288: Scoped-signature authorization tests for allowlist mutations
     // -----------------------------------------------------------------------
 
@@ -1089,5 +1124,6 @@ mod test {
             }])
             .revoke_wasm_hash(&factory_admin, &hash);
         assert!(!factory_client.is_wasm_hash_approved(&hash));
+    }
     }
 }
