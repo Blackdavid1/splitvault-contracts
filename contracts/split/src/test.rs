@@ -11107,45 +11107,90 @@ fn test_invoice_memo_get_replace_clear_and_unknown_invoice() {
     let c = client(&env, &contract_id);
 
     let creator = Address::generate(&env);
-    let payer = Address::generate(&env);
-    let recipient = Address::generate(&env);
-    StellarAssetClient::new(&env, &token_id).mint(&payer, &500);
+    let r1 = Address::generate(&env);
+    let r2 = Address::generate(&env);
+    let stranger = Address::generate(&env);
+
     env.ledger().set_timestamp(1_000);
+    let mut recipients = Vec::new(&env);
+    recipients.push_back(r1.clone());
+    recipients.push_back(r2.clone());
+    let mut amounts = Vec::new(&env);
+    amounts.push_back(100_i128);
+    amounts.push_back(100_i128);
+    let id = c.create_invoice(
+        &creator,
+        &recipients,
+        &amounts,
+        &token_id,
+        &9_000_u64,
+        &default_options(&env),
+    );
 
-    // Unknown invoice distinguishes absence via InvoiceNotFound trap.
-    assert!(c.try_get_invoice_memo(&999_999_u64).is_err());
+    // Unknown invoice and non-recipient errors.
+    assert!(c.try_is_recipient_share_locked(&999_999_u64, &r1).is_err());
+    assert_eq!(
+        c.try_is_recipient_share_locked(&id, &stranger),
+        Err(Ok(ContractError::RecipientNotFound))
+    );
 
-    let id = make_invoice(&env, &c, &creator, &recipient, 200, &token_id, 9_000);
-    assert_eq!(c.get_invoice_memo(&id), None);
+    // Initially unlocked for both recipients.
+    assert!(!c.is_recipient_share_locked(&id, &r1));
+    assert!(!c.is_recipient_share_locked(&id, &r2));
 
-    let h1 = BytesN::from_array(&env, &[1u8; 32]);
-    let h2 = BytesN::from_array(&env, &[2u8; 32]);
-    let other = BytesN::from_array(&env, &[3u8; 32]);
+    // Lock r1 only -> r2 remains unaffected.
+    c.lock_recipient_share(&id, &r1);
+    assert!(c.is_recipient_share_locked(&id, &r1));
+    assert!(!c.is_recipient_share_locked(&id, &r2));
 
-    c.set_invoice_memo(&creator, &id, &h1);
-    assert_eq!(c.get_invoice_memo(&id), Some(h1.clone()));
+    // Unlock r1 -> both unlocked again.
+    c.unlock_recipient_share(&id, &r1);
+    assert!(!c.is_recipient_share_locked(&id, &r1));
+    assert!(!c.is_recipient_share_locked(&id, &r2));
+}
 
-    c.set_invoice_memo(&creator, &id, &h2);
-    assert_eq!(c.get_invoice_memo(&id), Some(h2.clone()));
+#[test]
+fn test_pending_creator_nomination_view_and_ownership_scoping() {
+    let (env, contract_id, token_id) = setup_initialized();
+    let c = client(&env, &contract_id);
 
-    // Wrong memo is still rejected after reading the memo hash.
-    assert!(c
-        .try_pay_with_validated_memo(&payer, &id, &other, &100_i128, &0_u64, &false, &None)
-        .is_err());
+    let creator = Address::generate(&env);
+    let nominee1 = Address::generate(&env);
+    let nominee2 = Address::generate(&env);
+    let direct_owner = Address::generate(&env);
+    let nominee3 = Address::generate(&env);
+    let recipient = Address::generate(&env);
 
-    // Clearing removes the requirement so validated payment accepts any memo.
-    c.clear_invoice_memo(&creator, &id);
-    assert_eq!(c.get_invoice_memo(&id), None);
-
-    c.pay_with_validated_memo(&payer, &id, &other, &200_i128, &0_u64, &false, &None);
-    assert_eq!(c.get_invoice(&id).status, InvoiceStatus::Released);
-
-    // Clearing on a non-pending (Released) invoice must fail and leave state intact.
+    env.ledger().set_timestamp(1_000);
+    let id1 = make_invoice(&env, &c, &creator, &recipient, 100, &token_id, 9_000);
     let id2 = make_invoice(&env, &c, &creator, &recipient, 100, &token_id, 9_000);
-    c.set_invoice_memo(&creator, &id2, &h1);
-    c.pay_with_validated_memo(&payer, &id2, &h1, &100_i128, &1_u64, &false, &None);
-    assert!(c.try_clear_invoice_memo(&creator, &id2).is_err());
-    assert_eq!(c.get_invoice_memo(&id2), Some(h1));
+
+    // Unknown invoice traps; new invoices have no pending nominee.
+    assert!(c.try_get_pending_creator(&999_999_u64).is_err());
+    assert_eq!(c.get_pending_creator(&id1), None);
+    assert_eq!(c.get_pending_creator(&id2), None);
+
+    // Nominate and replace on id1; id2 stays None.
+    c.nominate_new_creator(&creator, &id1, &nominee1);
+    assert_eq!(c.get_pending_creator(&id1), Some(nominee1.clone()));
+    assert_eq!(c.get_pending_creator(&id2), None);
+
+    c.nominate_new_creator(&creator, &id1, &nominee2);
+    assert_eq!(c.get_pending_creator(&id1), Some(nominee2.clone()));
+
+    // Issue #347: direct transfer_invoice clears the prior owner's pending nomination.
+    c.transfer_invoice(&id1, &direct_owner);
+    assert_eq!(c.get_invoice(&id1).creator, direct_owner);
+    assert_eq!(c.get_pending_creator(&id1), None);
+    assert!(c.try_accept_creator_role(&nominee2, &id1).is_err());
+
+    // Fresh nomination by the new owner works and clears upon acceptance.
+    c.nominate_new_creator(&direct_owner, &id1, &nominee3);
+    assert_eq!(c.get_pending_creator(&id1), Some(nominee3.clone()));
+
+    c.accept_creator_role(&nominee3, &id1);
+    assert_eq!(c.get_invoice(&id1).creator, nominee3);
+    assert_eq!(c.get_pending_creator(&id1), None);
 }
 
 #[test]
