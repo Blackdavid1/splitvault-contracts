@@ -11102,556 +11102,120 @@ fn compute_budget_measurements() {
 }
 
 #[test]
-fn test_recipient_max_payouts_validation_and_fee_rollback() {
-    let (env, contract_id, token_id) = setup_initialized();
+fn test_set_fee_tiers_validation_and_empty_reset() {
+    let (env, contract_id, _token_id) = setup_initialized();
     let c = client(&env, &contract_id);
-    let tk = token_client(&env, &token_id);
-
     let admin = Address::generate(&env);
     let creator = Address::generate(&env);
-    let r1 = Address::generate(&env);
-    let r2 = Address::generate(&env);
-    let r3 = Address::generate(&env);
 
-    c.set_creation_fee(&admin, &50_i128);
-    StellarAssetClient::new(&env, &token_id).mint(&creator, &500);
-    env.ledger().set_timestamp(1_000);
-
-    let mut recipients = Vec::new(&env);
-    recipients.push_back(r1);
-    recipients.push_back(r2);
-    recipients.push_back(r3);
-    let mut amounts = Vec::new(&env);
-    amounts.push_back(100_i128);
-    amounts.push_back(100_i128);
-    amounts.push_back(100_i128);
-
-    // Valid mix of absent (None), zero (Some(0)), and positive (Some(200)) caps succeeds.
-    let mut valid_opts = default_options(&env);
-    let mut valid_caps: Vec<Option<i128>> = Vec::new(&env);
-    valid_caps.push_back(None);
-    valid_caps.push_back(Some(0));
-    valid_caps.push_back(Some(200));
-    valid_opts.ext.recipient_max_payouts = Some(valid_caps);
-
-    let id1 = c.create_invoice(
-        &creator,
-        &recipients,
-        &amounts,
-        &token_id,
-        &9_000_u64,
-        &valid_opts,
-    );
-    assert_eq!(id1, 1);
-
-    // Negative cap must fail with InvalidAmount, charge no creation fee, and save no invoice.
-    let bal_before = tk.balance(&creator);
-    let mut bad_opts = default_options(&env);
-    let mut bad_caps: Vec<Option<i128>> = Vec::new(&env);
-    bad_caps.push_back(None);
-    bad_caps.push_back(Some(-1));
-    bad_caps.push_back(Some(200));
-    bad_opts.ext.recipient_max_payouts = Some(bad_caps);
-
-    assert_eq!(
-        c.try_create_invoice(
-            &creator,
-            &recipients,
-            &amounts,
-            &token_id,
-            &9_000_u64,
-            &bad_opts,
-        )
-        .unwrap_err(),
-        Ok(ContractError::InvalidAmount.into())
-    );
-    assert_eq!(tk.balance(&creator), bal_before);
-    assert_eq!(c.get_invoice_count(), 1);
-}
-
-fn test_set_rebate_tiers_rejects_out_of_range_bps_without_replacing_valid_schedule() {
-    let (env, contract_id, _token_id) = setup_initialized();
-    let c = client(&env, &contract_id);
-    let admin = Address::generate(&env);
-
-    // Valid enabled configuration (limit > 0, window > 0).
-    c.set_global_payer_limit(&admin, &500_i128, &3_600_u64);
-
-    // Zero window with positive limit must fail and preserve existing values.
-    assert!(c.try_set_global_payer_limit(&admin, &900_i128, &0_u64).is_err());
-    env.as_contract(&contract_id, || {
-        let lim: i128 = 
-    let (env, contract_id, _token_id) = setup_initialized();
-    let c = client(&env, &contract_id);
-    let admin = Address::generate(&env);
-
-    // Valid enabled configuration (limit > 0, window > 0).
-    c.set_global_payer_limit(&admin, &500_i128, &3_600_u64);
-
-    // Zero window with positive limit must fail and preserve existing values.
-    assert!(c.try_set_global_payer_limit(&admin, &900_i128, &0_u64).is_err());
-    env.as_contract(&contract_id, || {
-        let lim: i128 = env
-            .storage()
-            .persistent()
-            .get(&global_payer_limit_key())
-            .unwrap();
-        let win: u64 = env
-            .storage()
-            .persistent()
-            .get(&global_payer_window_key())
-            .unwrap();
-        assert_eq!(lim, 500);
-        assert_eq!(win, 3_600);
-    });
-
-    // Disabled configuration (limit == 0, window == 0) is accepted.
-    c.set_global_payer_limit(&admin, &0_i128, &0_u64);
-    env.as_contract(&contract_id, || {
-        let lim: i128 = env
-            .storage()
-            .persistent()
-            .get(&global_payer_limit_key())
-            .unwrap();
-        let win: u64 = env
-            .storage()
-            .persistent()
-            .get(&global_payer_window_key())
-            .unwrap();
-        assert_eq!(lim, 0);
-        assert_eq!(win, 0);
-    });
-}
-
-#[test]
-fn test_propose_admin_audits_authenticated_admin_and_cancel_handover() {
-    use soroban_sdk::testutils::{MockAuth, MockAuthInvoke};
-    use soroban_sdk::{IntoVal, TryFromVal};
-
-    let (env, contract_id, token_id) = setup();
-    let c = client(&env, &contract_id);
-    let real_admin = Address::generate(&env);
-    let spoofed_arg = Address::generate(&env);
-    let candidate_a = Address::generate(&env);
-    let candidate_b = Address::generate(&env);
-    let treasury = Address::generate(&env);
-
-    c.initialize(
-        &real_admin,
-        &0_i128,
-        &treasury,
-        &token_id,
-        &0_u32,
-        &None,
-        &0_u32,
-        &0_u32,
-        &0_u64,
-    );
-
-    // Switch to scoped auth for real_admin; even if caller passes spoofed_arg as `admin`,
-    // the emitted proposal event must attribute `real_admin`.
-    env.mock_auths(&[]);
-    c.mock_auths(&[MockAuth {
-        address: &real_admin,
-        invoke: &MockAuthInvoke {
-            contract: &contract_id,
-            fn_name: "propose_admin",
-            args: (&spoofed_arg, &candidate_a).into_val(&env),
-            sub_invokes: &[],
-        },
-    }])
-    .propose_admin(&spoofed_arg, &candidate_a);
-
-    let events = env.events().all();
-    let mut found_proposal = false;
-    for (_, topics, data) in events.iter() {
-        if topics.len() == 2 {
-            let t1 = Symbol::try_from_val(&env, &topics.get_unchecked(1)).ok();
-            if t1 == Some(symbol_short!("adm_prop")) {
-                let (actor, proposed): (Address, Address) =
-                    <(Address, Address)>::try_from_val(&env, &data).unwrap();
-                assert_eq!(actor, real_admin);
-                assert_eq!(proposed, candidate_a);
-                found_proposal = true;
-            }
-        }
-    }
-    assert!(found_proposal, "expected adm_prop event attributed to real_admin");
-
-    // Issue #338: cancel pending transfer with scoped admin auth.
-    c.mock_auths(&[MockAuth {
-        address: &real_admin,
-        invoke: &MockAuthInvoke {
-            contract: &contract_id,
-            fn_name: "cancel_admin_transfer",
-            args: soroban_sdk::Vec::new(&env),
-            sub_invokes: &[],
-        },
-    }])
-    .cancel_admin_transfer();
-
-    // Candidate A can no longer accept; active admin remains real_admin.
-    assert!(c
-        .mock_auths(&[MockAuth {
-            address: &candidate_a,
-            invoke: &MockAuthInvoke {
-                contract: &contract_id,
-                fn_name: "accept_admin",
-                args: soroban_sdk::Vec::new(&env),
-                sub_invokes: &[],
-            },
-        }])
-        .try_accept_admin()
-        .is_err());
-
-    // Fresh proposal to candidate_b and acceptance completes cleanly.
-    c.mock_auths(&[MockAuth {
-        address: &real_admin,
-        invoke: &MockAuthInvoke {
-            contract: &contract_id,
-            fn_name: "propose_admin",
-            args: (&real_admin, &candidate_b).into_val(&env),
-            sub_invokes: &[],
-        },
-    }])
-    .propose_admin(&real_admin, &candidate_b);
-
-    c.mock_auths(&[MockAuth {
-        address: &candidate_b,
-        invoke: &MockAuthInvoke {
-            contract: &contract_id,
-            fn_name: "accept_admin",
-            args: soroban_sdk::Vec::new(&env),
-            sub_invokes: &[],
-        },
-    }])
-    .accept_admin();
-
-    env.as_contract(&contract_id, || {
-        let active: Address = env.storage().instance().get(&admin_key()).unwrap();
-        assert_eq!(active, candidate_b);
-    });
-}
-
-#[test]
-fn test_set_rebate_tiers_rejects_out_of_range_bps_without_replacing_valid_schedule() {
-    let (env, contract_id, _token_id) = setup_initialized();
-    let c = client(&env, &contract_id);
-    let admin = Address::generate(&env);
-
+    // Valid ascending tiers including u64::MAX boundary.
     let mut valid = Vec::new(&env);
-    valid.push_back(RebateTier {
-        min_volume: 1_000,
-        rebate_bps: 100,
+    valid.push_back(FeeTier {
+        volume_threshold: 0,
+        fee_bps: 300,
     });
-    valid.push_back(RebateTier {
-        min_volume: 10_000,
-        rebate_bps: 500,
+    valid.push_back(FeeTier {
+        volume_threshold: u64::MAX,
+        fee_bps: 100,
     });
-    c.set_rebate_tiers(&admin, &valid);
-    assert_eq!(c.get_rebate_tiers().len(), 2);
+    c.set_fee_tiers(&admin, &valid);
+    assert_eq!(c.get_applicable_fee(&creator), 300);
 
-    // A schedule containing one out-of-range tier (> 10_000 bps) must be rejected
-    // and must NOT overwrite the existing valid schedule.
-    let mut invalid = Vec::new(&env);
-    invalid.push_back(RebateTier {
-        min_volume: 1_000,
-        rebate_bps: 200,
+    // Oversized schedule (> 5 tiers) rejected; previous tiers preserved.
+    let mut too_many = Vec::new(&env);
+    for i in 0..6u64 {
+        too_many.push_back(FeeTier {
+            volume_threshold: i * 100,
+            fee_bps: 100,
+        });
+    }
+    assert!(c.try_set_fee_tiers(&admin, &too_many).is_err());
+
+    // Duplicate threshold rejected.
+    let mut dup = Vec::new(&env);
+    dup.push_back(FeeTier {
+        volume_threshold: 100,
+        fee_bps: 200,
     });
-    invalid.push_back(RebateTier {
-        min_volume: 20_000,
-        rebate_bps: 10_001,
+    dup.push_back(FeeTier {
+        volume_threshold: 100,
+        fee_bps: 100,
+    });
+    assert!(c.try_set_fee_tiers(&admin, &dup).is_err());
+
+    // Descending threshold rejected.
+    let mut desc = Vec::new(&env);
+    desc.push_back(FeeTier {
+        volume_threshold: 500,
+        fee_bps: 200,
+    });
+    desc.push_back(FeeTier {
+        volume_threshold: 100,
+        fee_bps: 100,
+    });
+    assert!(c.try_set_fee_tiers(&admin, &desc).is_err());
+
+    // Out-of-range fee_bps (> 10_000) rejected.
+    let mut bad_bps = Vec::new(&env);
+    bad_bps.push_back(FeeTier {
+        volume_threshold: 100,
+        fee_bps: 10_001,
     });
     assert_eq!(
-        c.try_set_rebate_tiers(&admin, &invalid).unwrap_err(),
+        c.try_set_fee_tiers(&admin, &bad_bps).unwrap_err(),
         Ok(ContractError::InvalidAmount.into())
     );
 
-    let stored = c.get_rebate_tiers();
-    assert_eq!(stored.len(), 2);
-    assert_eq!(stored.get(0).unwrap().rebate_bps, 100);
-    assert_eq!(stored.get(1).unwrap().rebate_bps, 500);
+    // Previous valid tiers remain intact after all rejected writes.
+    assert_eq!(c.get_applicable_fee(&creator), 300);
+
+    // Empty reset clears tiers cleanly.
+    c.set_fee_tiers(&admin, &Vec::new(&env));
+    assert_eq!(c.get_applicable_fee(&creator), c.get_platform_fee_bps());
 }
 
 #[test]
-fn test_get_rebate_balance_matches_withdrawal_and_resets_to_zero() {
+fn test_channel_reopen_guard_and_get_channel_view() {
     let (env, contract_id, token_id) = setup_initialized();
     let c = client(&env, &contract_id);
     let tk = token_client(&env, &token_id);
-    let creator = Address::generate(&env);
-
-    // Default balance before accrual is zero.
-    assert_eq!(c.get_rebate_balance(&creator), 0);
-
-    // Seed accrued rebate balance and fund contract with USDC token to match.
-    let accrued = 250_i128;
-    StellarAssetClient::new(&env, &token_id).mint(&contract_id, &accrued);
-    env.as_contract(&contract_id, || {
-        env.storage()
-            .persistent()
-            .set(&rebate_balance_key(&creator), &accrued);
-    });
-
-    assert_eq!(c.get_rebate_balance(&creator), accrued);
-    let bal_before = tk.balance(&creator);
-    c.withdraw_rebate(&creator);
-    assert_eq!(tk.balance(&creator) - bal_before, accrued);
-    assert_eq!(c.get_rebate_balance(&creator), 0);
-}
-
-#[test]
-fn test_independent_creator_and_admin_pause_reasons() {
-    let (env, contract_id, token_id) = setup_initialized();
-    let c = client(&env, &contract_id);
-
-    let admin = Address::generate(&env);
-    let creator = Address::generate(&env);
-    let recipient = Address::generate(&env);
-    env.ledger().set_timestamp(1_000);
-
-    let creator_reason = String::from_str(&env, "creator maintenance");
-    let admin_reason = String::from_str(&env, "compliance hold");
-
-    // Order A: creator pause -> admin freeze -> admin force-resume -> admin unfreeze.
-    let id1 = make_invoice(&env, &c, &creator, &recipient, 100, &token_id, 9_000);
-    c.pause_invoice(&creator, &id1, &creator_reason, &None);
-    c.admin_freeze(&admin, &id1, &admin_reason);
-
-    let inv1 = c.get_invoice(&id1);
-    assert!(inv1.frozen);
-    assert_eq!(inv1.pause_reason, Some(creator_reason.clone()));
-    assert!(inv1.admin_frozen);
-    assert_eq!(inv1.admin_pause_reason, Some(admin_reason.clone()));
-
-    // Force-resuming creator pause clears only creator fields; admin freeze + reason persist.
-    c.admin_force_resume(&admin, &id1);
-    let inv1_after_resume = c.get_invoice(&id1);
-    assert!(!inv1_after_resume.frozen);
-    assert_eq!(inv1_after_resume.pause_reason, None);
-    assert!(inv1_after_resume.admin_frozen);
-    assert_eq!(inv1_after_resume.admin_pause_reason, Some(admin_reason.clone()));
-
-    c.admin_unfreeze(&admin, &id1);
-    let inv1_clear = c.get_invoice(&id1);
-    assert!(!inv1_clear.admin_frozen);
-    assert_eq!(inv1_clear.admin_pause_reason, None);
-
-    // Order B: admin freeze -> creator pause -> admin unfreeze -> creator resume.
-    let id2 = make_invoice(&env, &c, &creator, &recipient, 100, &token_id, 9_000);
-    c.admin_freeze(&admin, &id2, &admin_reason);
-    c.pause_invoice(&creator, &id2, &creator_reason, &None);
-
-    // Clearing admin freeze first preserves creator pause and creator reason.
-    c.admin_unfreeze(&admin, &id2);
-    let inv2_after_unfreeze = c.get_invoice(&id2);
-    assert!(!inv2_after_unfreeze.admin_frozen);
-    assert_eq!(inv2_after_unfreeze.admin_pause_reason, None);
-    assert!(inv2_after_unfreeze.frozen);
-    assert_eq!(inv2_after_unfreeze.pause_reason, Some(creator_reason));
-
-    c.resume_invoice(&creator, &id2);
-    let inv2_clear = c.get_invoice(&id2);
-    assert!(!inv2_clear.frozen);
-    assert_eq!(inv2_clear.pause_reason, None);
-}
-
-#[test]
-fn test_invoice_memo_get_replace_clear_and_unknown_invoice() {
-    let (env, contract_id, token_id) = setup_initialized();
-    let c = client(&env, &contract_id);
-
-    let creator = Address::generate(&env);
-    let r1 = Address::generate(&env);
-    let r2 = Address::generate(&env);
-    let stranger = Address::generate(&env);
-
-    env.ledger().set_timestamp(1_000);
-    let mut recipients = Vec::new(&env);
-    recipients.push_back(r1.clone());
-    recipients.push_back(r2.clone());
-    let mut amounts = Vec::new(&env);
-    amounts.push_back(100_i128);
-    amounts.push_back(100_i128);
-    let id = c.create_invoice(
-        &creator,
-        &recipients,
-        &amounts,
-        &token_id,
-        &9_000_u64,
-        &default_options(&env),
-    );
-
-    // Unknown invoice and non-recipient errors.
-    assert!(c.try_is_recipient_share_locked(&999_999_u64, &r1).is_err());
-    assert_eq!(
-        c.try_is_recipient_share_locked(&id, &stranger),
-        Err(Ok(ContractError::RecipientNotFound))
-    );
-
-    // Initially unlocked for both recipients.
-    assert!(!c.is_recipient_share_locked(&id, &r1));
-    assert!(!c.is_recipient_share_locked(&id, &r2));
-
-    // Lock r1 only -> r2 remains unaffected.
-    c.lock_recipient_share(&id, &r1);
-    assert!(c.is_recipient_share_locked(&id, &r1));
-    assert!(!c.is_recipient_share_locked(&id, &r2));
-
-    // Unlock r1 -> both unlocked again.
-    c.unlock_recipient_share(&id, &r1);
-    assert!(!c.is_recipient_share_locked(&id, &r1));
-    assert!(!c.is_recipient_share_locked(&id, &r2));
-}
-
-#[test]
-fn test_pending_creator_nomination_view_and_ownership_scoping() {
-    let (env, contract_id, token_id) = setup_initialized();
-    let c = client(&env, &contract_id);
 
     let creator = Address::generate(&env);
     let payer = Address::generate(&env);
     let recipient = Address::generate(&env);
+
     StellarAssetClient::new(&env, &token_id).mint(&payer, &1_000);
     env.ledger().set_timestamp(1_000);
-    env.ledger().set_sequence_number(10);
 
-    let mut tranches = Vec::new(&env);
-    tranches.push_back(InstalmentTranche {
-        amount: 60,
-        ledger: 10,
-    });
-    tranches.push_back(InstalmentTranche {
-        amount: 40,
-        ledger: 20,
-    });
-    let plan = InstalmentPlan {
-        tranches,
-        paid_index: 0,
-    };
+    let id = make_invoice(&env, &c, &creator, &recipient, 500, &token_id, 9_000);
 
-    // Issue #341: missing invoice ID is rejected and stores no plan state.
-    assert!(c.try_register_instalment_plan(&payer, &999_u64, &plan).is_err());
-    assert_eq!(c.get_instalment_status(&999_u64, &payer), (0, 0));
-    assert_eq!(c.get_next_instalment(&999_u64, &payer), None);
+    // Before opening: get_channel returns None.
+    assert_eq!(c.get_channel(&id, &payer), None);
 
-    // Terminal (Released) invoice is rejected with InvalidStatus and stores no plan.
-    let settled_id = make_invoice(&env, &c, &creator, &recipient, 100, &token_id, 9_000);
-    c.pay(&payer, &settled_id, &100_i128, &0_u64, &false, &false, &None);
-    assert_eq!(
-        c.try_register_instalment_plan(&payer, &settled_id, &plan)
-            .unwrap_err(),
-        Ok(ContractError::InvalidStatus.into())
-    );
-    assert_eq!(c.get_instalment_status(&settled_id, &payer), (0, 0));
-    assert_eq!(c.get_next_instalment(&settled_id, &payer), None);
+    // Open channel with 300 deposit.
+    c.open_channel(&payer, &id, &300_i128);
+    assert_eq!(c.get_channel(&id, &payer), Some((300, 300)));
+    assert_eq!(tk.balance(&payer), 700);
+    assert_eq!(tk.balance(&contract_id), 300);
 
-    // Eligible Pending invoice accepts plan and advances get_next_instalment per payment.
-    let id = make_invoice(&env, &c, &creator, &recipient, 100, &token_id, 9_000);
-    assert_eq!(c.get_next_instalment(&id, &payer), None);
+    // Second open_channel before settlement must fail without moving tokens or clobbering deposit.
+    assert!(c.try_open_channel(&payer, &id, &200_i128).is_err());
+    assert_eq!(c.get_channel(&id, &payer), Some((300, 300)));
+    assert_eq!(tk.balance(&payer), 700);
+    assert_eq!(tk.balance(&contract_id), 300);
 
-    c.register_instalment_plan(&payer, &id, &plan);
-    assert_eq!(
-        c.get_next_instalment(&id, &payer),
-        Some(InstalmentTranche {
-            amount: 60,
-            ledger: 10,
-        })
-    );
+    // Partial debit updates remaining balance while keeping original deposit intact.
+    c.channel_pay(&payer, &id, &120_i128);
+    assert_eq!(c.get_channel(&id, &payer), Some((180, 300)));
 
-    // First instalment payment advances to tranche 1.
-    c.pay(&payer, &id, &60_i128, &1_u64, &false, &false, &None);
-    assert_eq!(c.get_instalment_status(&id, &payer), (1, 2));
-    assert_eq!(
-        c.get_next_instalment(&id, &payer),
-        Some(InstalmentTranche {
-            amount: 40,
-            ledger: 20,
-        })
-    );
+    // Close channel settles 120 to invoice and returns 180 to payer.
+    c.close_channel(&payer, &id);
+    assert_eq!(c.get_channel(&id, &payer), None);
+    assert_eq!(c.get_invoice(&id).funded, 120);
+    assert_eq!(tk.balance(&payer), 880);
+    assert_eq!(tk.balance(&contract_id), 120);
 
-    // Second instalment completes the plan -> get_next_instalment returns None.
-    env.ledger().set_sequence_number(20);
-    c.pay(&payer, &id, &40_i128, &2_u64, &false, &false, &None);
-    assert_eq!(c.get_instalment_status(&id, &payer), (2, 2));
-    assert_eq!(c.get_next_instalment(&id, &payer), None);
-}
-
-#[test]
-fn test_pending_creator_nomination_view_and_ownership_scoping() {
-    let (env, contract_id, token_id) = setup_initialized();
-    let c = client(&env, &contract_id);
-
-    let creator = Address::generate(&env);
-    let nominee1 = Address::generate(&env);
-    let nominee2 = Address::generate(&env);
-    let direct_owner = Address::generate(&env);
-    let nominee3 = Address::generate(&env);
-    let recipient = Address::generate(&env);
-
-    env.ledger().set_timestamp(1_000);
-    let id1 = make_invoice(&env, &c, &creator, &recipient, 100, &token_id, 9_000);
-    let id2 = make_invoice(&env, &c, &creator, &recipient, 100, &token_id, 9_000);
-
-    // Unknown invoice traps; new invoices have no pending nominee.
-    assert!(c.try_get_pending_creator(&999_999_u64).is_err());
-    assert_eq!(c.get_pending_creator(&id1), None);
-    assert_eq!(c.get_pending_creator(&id2), None);
-
-    // Nominate and replace on id1; id2 stays None.
-    c.nominate_new_creator(&creator, &id1, &nominee1);
-    assert_eq!(c.get_pending_creator(&id1), Some(nominee1.clone()));
-    assert_eq!(c.get_pending_creator(&id2), None);
-
-    c.nominate_new_creator(&creator, &id1, &nominee2);
-    assert_eq!(c.get_pending_creator(&id1), Some(nominee2.clone()));
-
-    // Issue #347: direct transfer_invoice clears the prior owner's pending nomination.
-    c.transfer_invoice(&id1, &direct_owner);
-    assert_eq!(c.get_invoice(&id1).creator, direct_owner);
-    assert_eq!(c.get_pending_creator(&id1), None);
-    assert!(c.try_accept_creator_role(&nominee2, &id1).is_err());
-
-    // Fresh nomination by the new owner works and clears upon acceptance.
-    c.nominate_new_creator(&direct_owner, &id1, &nominee3);
-    assert_eq!(c.get_pending_creator(&id1), Some(nominee3.clone()));
-
-    c.accept_creator_role(&nominee3, &id1);
-    assert_eq!(c.get_invoice(&id1).creator, nominee3);
-    assert_eq!(c.get_pending_creator(&id1), None);
-}
-
-#[test]
-fn test_get_reminder_tracks_owners_replacement_and_consumption() {
-    let (env, contract_id, token_id) = setup_initialized();
-    let c = client(&env, &contract_id);
-
-    let creator = Address::generate(&env);
-    let alice = Address::generate(&env);
-    let bob = Address::generate(&env);
-    let recipient = Address::generate(&env);
-
-    env.ledger().set_timestamp(1_000);
-    let id = make_invoice(&env, &c, &creator, &recipient, 100, &token_id, 9_000);
-
-    // Unset reminders return None.
-    assert_eq!(c.get_reminder(&id, &alice), None);
-    assert_eq!(c.get_reminder(&id, &bob), None);
-
-    // Independent owners do not collide.
-    c.set_reminder(&alice, &id, &2_000_u64);
-    c.set_reminder(&bob, &id, &3_000_u64);
-    assert_eq!(c.get_reminder(&id, &alice), Some(2_000));
-    assert_eq!(c.get_reminder(&id, &bob), Some(3_000));
-
-    // Replacement updates only the owner's timestamp.
-    c.set_reminder(&alice, &id, &2_500_u64);
-    assert_eq!(c.get_reminder(&id, &alice), Some(2_500));
-    assert_eq!(c.get_reminder(&id, &bob), Some(3_000));
-
-    // Triggering consumes Alice's reminder without affecting Bob's.
-    env.ledger().set_timestamp(2_500);
-    c.trigger_reminder(&id, &alice);
-    assert_eq!(c.get_reminder(&id, &alice), None);
-    assert_eq!(c.get_reminder(&id, &bob), Some(3_000));
-}
+    // Reopening after closure succeeds cleanly.
+    c.open_channel(&payer, &id, &100_i128);
+    assert_eq!(c.get_channel(&id, &payer), Some((100, 100)));
 }

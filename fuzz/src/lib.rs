@@ -140,8 +140,38 @@ pub fn offset_timestamp(now: u64, offset_secs: i64) -> u64 {
     wide.clamp(0, u64::MAX as i128) as u64
 }
 
-        recipients.push_back(recipient.clone());
-        let mut amounts = Vec
+#[cfg(test)]
+mod create_invoice_vector_tests {
+    use super::*;
+
+    #[test]
+    fn create_invoice_rejects_mismatched_vector_lengths_and_accepts_well_formed() {
+        let env = Env::default();
+        let (contract_id, token_id) = setup(&env);
+        let c = client(&env, &contract_id);
+
+        let creator = Address::generate(&env);
+        let deadline = offset_timestamp(env.ledger().timestamp(), 1_000);
+        let opts = default_options(&env);
+
+        // Mismatched lengths: 2 recipients, 1 amount -> rejected.
+        let mut recs = Vec::new(&env);
+        recs.push_back(Address::generate(&env));
+        recs.push_back(Address::generate(&env));
+        let mut amts = Vec::new(&env);
+        amts.push_back(500_i128);
+        assert!(c
+            .try_create_invoice(&creator, &recs, &amts, &token_id, &deadline, &opts)
+            .is_err());
+
+        // Matching lengths: 2 recipients, 2 positive amounts -> accepted.
+        amts.push_back(500_i128);
+        let ok = c.try_create_invoice(&creator, &recs, &amts, &token_id, &deadline, &opts);
+        assert!(matches!(ok, Ok(Ok(_))));
+    }
+
+    #[test]
+    fn pay_rejects_invalid_amount_and_preserves_accounting() {
         let env = Env::default();
         let (contract_id, token_id) = setup(&env);
         let c = client(&env, &contract_id);
