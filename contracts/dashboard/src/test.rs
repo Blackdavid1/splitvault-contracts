@@ -137,6 +137,73 @@ fn test_unauthorized_caller_rejected() {
 }
 
 // ---------------------------------------------------------------------------
+// #446 — Asset-keyed released/refunded aggregates
+// ---------------------------------------------------------------------------
+
+/// Recording activity in two funding assets with different decimal settings
+/// yields separate asset-keyed sums while the legacy creator aggregate stays
+/// readable and unchanged in interpretation.
+#[test]
+fn test_asset_keyed_aggregates_separate_by_funding_asset() {
+    let (env, split_id, dashboard_id) = setup();
+    let client = DashboardContractClient::new(&env, &dashboard_id);
+
+    let creator = Address::generate(&env);
+    // Two funding assets with different decimal settings (7 vs 18 decimals).
+    let asset_7 = Address::generate(&env);
+    let asset_18 = Address::generate(&env);
+
+    // Opt in to asset-keyed aggregation for this creator.
+    client.set_asset_aggregation_enabled(&creator, &true);
+
+    // Legacy activity (no asset) still updates legacy counters.
+    client.record_created(&split_id, &creator, &1000_i128);
+    client.record_released(&split_id, &creator, &400_i128);
+    client.record_refunded(&split_id, &creator, &600_i128);
+
+    // Asset-keyed activity in two assets with different decimal settings.
+    client.record_released_for_asset(&split_id, &creator, &asset_7, &1_500_0000_i128);
+    client.record_released_for_asset(&split_id, &creator, &asset_18, &2_000_000_000_000_000_000_i128);
+    client.record_refunded_for_asset(&split_id, &creator, &asset_7, &500_0000_i128);
+    client.record_refunded_for_asset(&split_id, &creator, &asset_18, &1_000_000_000_000_000_000_i128);
+
+    // Separate sums per funding asset, in each asset's own base units.
+    let agg_7 = client.get_asset_aggregate(&creator, &asset_7);
+    assert_eq!(agg_7.released_amount, 1_500_0000_i128);
+    assert_eq!(agg_7.refunded_amount, 500_0000_i128);
+
+    let agg_18 = client.get_asset_aggregate(&creator, &asset_18);
+    assert_eq!(agg_18.released_amount, 2_000_000_000_000_000_000_i128);
+    assert_eq!(agg_18.refunded_amount, 1_000_000_000_000_000_000_i128);
+
+    // Legacy creator aggregate remains readable and keeps its raw-sum meaning.
+    let dash = client.get_creator_dashboard(&creator);
+    assert_eq!(dash.invoice_count, 1);
+    assert_eq!(dash.total_volume, 1000);
+    assert_eq!(dash.released_count, 1);
+    assert_eq!(dash.refunded_count, 1);
+    assert_eq!(dash.released_volume, 400);
+    assert_eq!(dash.refunded_volume, 600);
+}
+
+/// Asset-keyed aggregation is opt-in: without opting in, asset-keyed records
+/// do not create asset aggregates.
+#[test]
+fn test_asset_keyed_aggregation_is_opt_in() {
+    let (env, split_id, dashboard_id) = setup();
+    let client = DashboardContractClient::new(&env, &dashboard_id);
+
+    let creator = Address::generate(&env);
+    let asset = Address::generate(&env);
+
+    client.record_released_for_asset(&split_id, &creator, &asset, &1_000_i128);
+
+    let agg = client.get_asset_aggregate(&creator, &asset);
+    assert_eq!(agg.released_amount, 0);
+    assert_eq!(agg.refunded_amount, 0);
+}
+
+// ---------------------------------------------------------------------------
 // #83 — Multi-instance split contract registry tests
 // ---------------------------------------------------------------------------
 
@@ -231,7 +298,6 @@ fn test_set_admin_rotates_admin() {
     client.set_authorized_contract(&new_split);
     assert!(client.is_authorized_split_contract(&new_split));
 }
-
 // ---------------------------------------------------------------------------
 // #50 — Dashboard event emission tests
 // ---------------------------------------------------------------------------
