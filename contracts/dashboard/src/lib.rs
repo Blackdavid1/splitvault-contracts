@@ -143,6 +143,16 @@ fn require_admin(env: &Env) -> Address {
     admin
 }
 
+/// Shared enrollment mutation: authenticate the admin and mark the split
+/// contract as authorized. Both public enrollment entry points delegate here
+/// so validation and storage setup cannot diverge.
+fn authorize_split_contract(env: &Env, split_contract: &Address) {
+    require_admin(env);
+    env.storage()
+        .instance()
+        .set(&authorized_contract_key(split_contract), &true);
+}
+
 /// Publish a structured event when a creator's created-invoice metrics update.
 fn dashboard_record_created(env: &Env, creator: &Address, invoice_count: u64, total_volume: i128) {
     env.events().publish(
@@ -203,11 +213,7 @@ impl DashboardContract {
     /// Register an additional split contract instance (e.g. factory-deployed).
     /// Only the dashboard admin may authorize new split contracts.
     pub fn register_split_contract(env: Env, split_contract: Address) {
-        require_admin(&env);
-
-        env.storage()
-            .instance()
-            .set(&authorized_contract_key(&split_contract), &true);
+        authorize_split_contract(&env, &split_contract);
 
         env.events().publish(
             (symbol_short!("dash"), symbol_short!("register")),
@@ -217,11 +223,7 @@ impl DashboardContract {
 
     /// Authorize another Split contract. Requires admin authorization.
     pub fn set_authorized_contract(env: Env, split_contract: Address) {
-        require_admin(&env);
-
-        env.storage()
-            .instance()
-            .set(&authorized_contract_key(&split_contract), &true);
+        authorize_split_contract(&env, &split_contract);
 
         env.events().publish(
             (symbol_short!("dash"), symbol_short!("set_auth")),
@@ -341,10 +343,7 @@ impl DashboardContract {
             .expect("released_count overflow");
         dashboard.released_volume = dashboard
             .released_volume
-            .checked_add(total)
-            .expect("released_volume overflow");
-        env.storage().persistent().set(&key, &dashboard);
-        refresh_aggregate_ttl(&env, &key);
+     
 
         if let Some(asset) = asset {
             if is_asset_aggregate_enabled(&env, &creator) {
@@ -424,6 +423,5 @@ impl DashboardContract {
     /// pre-#113 legacy records with `refunded_volume = 0`.
     pub fn get_creator_dashboard(env: Env, creator: Address) -> CreatorDashboard {
         load_creator_dashboard(&env, &creator)
-    }
     }
 }
